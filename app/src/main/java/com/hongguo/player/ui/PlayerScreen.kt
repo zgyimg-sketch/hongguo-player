@@ -1171,27 +1171,7 @@ fun PlayerScreen(
                             color = bgColor,
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.clickable {
-                                if (episodes.size <= 5 && episodes.any { it.id.startsWith("v1_") }) {
-                    Surface(
-                        color = Color(0xFF332612),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                            .clickable {
-                                showEpisodeSheet = false
-                                detailRetryTrigger++
-                            }
-                    ) {
-                        Text(
-                            text = "当前仅获取到 ${episodes.size} 集试看（上游风控），点击此处重试完整剧集或使用右侧「换源」",
-                            color = Color(0xFFFFD43B),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-                if (cacheMode) {
+                                if (cacheMode) {
                                     if (isCached) {
                                         offlineCache.deleteCachedEpisode(ep.id)
                                     } else {
