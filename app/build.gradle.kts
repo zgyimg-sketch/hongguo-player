@@ -11,8 +11,8 @@ android {
         applicationId = "com.hongguo.player"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "4.1.0"
+        versionCode = 11
+        versionName = "4.1.1"
     }
 
     buildTypes {

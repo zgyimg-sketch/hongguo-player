@@ -669,7 +669,7 @@ private fun SettingsMainPage(
             )
 
             Text(
-                text = "红果短剧 v4.1.0 · 仅支持 H.264 / H.265 手机硬件解码",
+                text = "红果短剧 v4.1.1 · 仅支持 H.264 / H.265 手机硬件解码",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp)
