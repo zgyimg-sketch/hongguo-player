@@ -10,6 +10,7 @@ import com.hongguo.player.data.PlayInfo
 import com.hongguo.player.data.QualityOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,8 +25,10 @@ class HongguoApi(private val config: AppConfig) {
     var activeOverrideBaseUrl: String? = null
 
     val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     fun resolveBaseUrl(): String =
@@ -191,6 +194,36 @@ class HongguoApi(private val config: AppConfig) {
             "$full${sep}at=${URLEncoder.encode(token, "UTF-8")}"
         } else {
             full
+        }
+    }
+
+    // ---- Sources (直播源 / 片源切换) ----
+    suspend fun fetchSources(): Result<Pair<String, List<com.hongguo.player.data.SourceItem>>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val obj = getJson("/api/sources")
+                val active = obj.optString("active")
+                val arr = obj.optJSONArray("sources") ?: JSONArray()
+                val list = (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val id = o.optString("id")
+                    if (id.isBlank() || id == "template") return@mapNotNull null
+                    com.hongguo.player.data.SourceItem(
+                        id = id,
+                        name = o.optString("name", id),
+                        version = o.optString("version"),
+                        active = o.optBoolean("active", id == active),
+                    )
+                }
+                active to list
+            }
+        }
+
+    suspend fun setActiveSource(sourceId: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().apply { put("id", sourceId) }
+            val res = requestJson("POST", "/api/sources/active", body, useUserAuth = false)
+            res.optString("active", sourceId)
         }
     }
 

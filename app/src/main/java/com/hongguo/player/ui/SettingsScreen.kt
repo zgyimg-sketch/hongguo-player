@@ -231,8 +231,8 @@ private fun SettingsMainPage(
             }
 
             Surface(
-                color = Color(0xFF1E1E1E),
-                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF18181C),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -669,7 +669,7 @@ private fun SettingsMainPage(
             )
 
             Text(
-                text = "红果短剧 v4.0.1 · 仅支持 H.264 / H.265 手机硬件解码",
+                text = "红果短剧 v4.1.0 · 仅支持 H.264 / H.265 手机硬件解码",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp)
@@ -773,8 +773,8 @@ private fun SettingsMenuRow(
     onClick: () -> Unit,
 ) {
     Surface(
-        color = Color(0xFF1E1E1E),
-        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF18181C),
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -886,8 +886,8 @@ private fun NetworkProxySubPage(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                color = Color(0xFF1E1E1E),
-                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF18181C),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(

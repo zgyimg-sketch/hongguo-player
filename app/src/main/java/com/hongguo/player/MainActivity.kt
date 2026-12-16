@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -85,8 +86,21 @@ class MainActivity : ComponentActivity() {
         val wgManager = WireGuardManager(applicationContext, config, api)
         val offlineCache = OfflineCacheManager(applicationContext, config, api)
 
+        val harmonyColorScheme = darkColorScheme(
+            primary = Color(0xFF0A59F7),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFF1A3A7A),
+            onPrimaryContainer = Color.White,
+            background = Color(0xFF0B0B0E),
+            onBackground = Color.White,
+            surface = Color(0xFF16161B),
+            onSurface = Color.White,
+            surfaceVariant = Color(0xFF22222A),
+            onSurfaceVariant = Color(0xFFA0A0AC),
+        )
+
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = harmonyColorScheme) {
                 val vpnPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult()
                 ) { res ->
@@ -202,72 +216,73 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     containerColor = Color.Black,
                     bottomBar = {
-                        NavigationBar(
-                            containerColor = Color(0xFF121212),
-                            contentColor = Color.White,
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .height(54.dp)
-                        ) {
-                            NavigationBarItem(
-                                selected = currentTab == MainTab.HOME,
-                                onClick = {
-                                    activeDrama?.let { d ->
-                                        config.getDramaProgress(d.id)?.let { saved ->
-                                            activeEpisodeIndex = saved.episodeIndex
-                                            activePositionMs = saved.positionMs
+                        Column(modifier = Modifier.background(Color(0xFF121216)).navigationBarsPadding()) {
+                            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF22222A))
+                            NavigationBar(
+                                containerColor = Color(0xFF121216),
+                                contentColor = Color.White,
+                                modifier = Modifier.height(54.dp)
+                            ) {
+                                NavigationBarItem(
+                                    selected = currentTab == MainTab.HOME,
+                                    onClick = {
+                                        activeDrama?.let { d ->
+                                            config.getDramaProgress(d.id)?.let { saved ->
+                                                activeEpisodeIndex = saved.episodeIndex
+                                                activePositionMs = saved.positionMs
+                                            }
                                         }
-                                    }
-                                    currentTab = MainTab.HOME
-                                },
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Home,
-                                        contentDescription = "首页",
-                                        modifier = Modifier.size(26.dp)
+                                        currentTab = MainTab.HOME
+                                    },
+                                    icon = {
+                                        Icon(
+                                            Icons.Default.Home,
+                                            contentDescription = "首页",
+                                            modifier = Modifier.size(25.dp)
+                                        )
+                                    },
+                                    alwaysShowLabel = false,
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = Color.White,
+                                        unselectedIconColor = Color(0xFF777782),
+                                        indicatorColor = Color(0xFF242836)
                                     )
-                                },
-                                alwaysShowLabel = false,
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White,
-                                    unselectedIconColor = Color(0xFF777777),
-                                    indicatorColor = Color(0xFF262626)
                                 )
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == MainTab.SEARCH,
-                                onClick = { currentTab = MainTab.SEARCH },
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Search,
-                                        contentDescription = "搜索",
-                                        modifier = Modifier.size(26.dp)
+                                NavigationBarItem(
+                                    selected = currentTab == MainTab.SEARCH,
+                                    onClick = { currentTab = MainTab.SEARCH },
+                                    icon = {
+                                        Icon(
+                                            Icons.Default.Search,
+                                            contentDescription = "搜索",
+                                            modifier = Modifier.size(25.dp)
+                                        )
+                                    },
+                                    alwaysShowLabel = false,
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = Color.White,
+                                        unselectedIconColor = Color(0xFF777782),
+                                        indicatorColor = Color(0xFF242836)
                                     )
-                                },
-                                alwaysShowLabel = false,
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White,
-                                    unselectedIconColor = Color(0xFF777777),
-                                    indicatorColor = Color(0xFF262626)
                                 )
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == MainTab.SETTINGS,
-                                onClick = { currentTab = MainTab.SETTINGS },
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "设置",
-                                        modifier = Modifier.size(26.dp)
+                                NavigationBarItem(
+                                    selected = currentTab == MainTab.SETTINGS,
+                                    onClick = { currentTab = MainTab.SETTINGS },
+                                    icon = {
+                                        Icon(
+                                            Icons.Default.Settings,
+                                            contentDescription = "设置",
+                                            modifier = Modifier.size(25.dp)
+                                        )
+                                    },
+                                    alwaysShowLabel = false,
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = Color.White,
+                                        unselectedIconColor = Color(0xFF777782),
+                                        indicatorColor = Color(0xFF242836)
                                     )
-                                },
-                                alwaysShowLabel = false,
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White,
-                                    unselectedIconColor = Color(0xFF777777),
-                                    indicatorColor = Color(0xFF262626)
                                 )
-                            )
+                            }
                         }
                     }
                 ) { innerPadding ->
@@ -294,6 +309,12 @@ class MainActivity : ComponentActivity() {
                                         config = config,
                                         api = api,
                                         offlineCache = offlineCache,
+                                        onSourceChanged = {
+                                            activeDrama = null
+                                            activeEpisodeIndex = 0
+                                            activePositionMs = 0L
+                                            refreshTrigger++
+                                        },
                                     )
                                 } else if (homeInitError != null) {
                                     Column(
@@ -328,7 +349,8 @@ class MainActivity : ComponentActivity() {
                                         activePositionMs = saved?.positionMs ?: 0L
                                         currentTab = MainTab.HOME
                                     },
-                                    onGoSettings = { currentTab = MainTab.SETTINGS }
+                                    onGoSettings = { currentTab = MainTab.SETTINGS },
+                                    onSourceChanged = { refreshTrigger++ }
                                 )
                             }
 

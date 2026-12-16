@@ -23,13 +23,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,10 +61,11 @@ import coil.compose.AsyncImage
 import com.hongguo.player.data.AppConfig
 import com.hongguo.player.data.CategoryItem
 import com.hongguo.player.data.DramaItem
+import com.hongguo.player.data.SourceItem
 import com.hongguo.player.network.HongguoApi
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     config: AppConfig,
@@ -68,7 +73,12 @@ fun SearchScreen(
     refreshTrigger: Int,
     onOpenDrama: (DramaItem) -> Unit,
     onGoSettings: () -> Unit,
+    onSourceChanged: () -> Unit = {},
 ) {
+    var sources by remember { mutableStateOf<List<SourceItem>>(emptyList()) }
+    var activeSourceId by remember { mutableStateOf("hongguo") }
+    var showSourceSheet by remember { mutableStateOf(false) }
+
     var categories by remember { mutableStateOf<List<CategoryItem>>(emptyList()) }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -130,7 +140,13 @@ fun SearchScreen(
     LaunchedEffect(refreshTrigger) {
         page = 1
         loadData(selectedCategoryId, activeSearch, 1)
+        api.fetchSources().onSuccess { (active, list) ->
+            activeSourceId = active
+            sources = list
+        }
     }
+
+    val activeSourceName = sources.firstOrNull { it.id == activeSourceId }?.name ?: "红果短剧"
 
     Column(
         modifier = Modifier
@@ -138,6 +154,59 @@ fun SearchScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(top = 8.dp)
     ) {
+        // HarmonyOS-style top header with source switcher pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "发现短剧",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Surface(
+                color = Color(0xFF1C1C24),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.clickable {
+                    scope.launch {
+                        api.fetchSources().onSuccess { (active, list) ->
+                            activeSourceId = active
+                            sources = list
+                        }
+                    }
+                    showSourceSheet = true
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        tint = Color(0xFF5291FF),
+                        modifier = Modifier.padding(end = 2.dp)
+                    )
+                    Text(
+                        text = activeSourceName,
+                        fontSize = 12.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = Color(0xFF9E9EA8)
+                    )
+                }
+            }
+        }
         // Search bar
         OutlinedTextField(
             value = searchQuery,
@@ -287,6 +356,96 @@ fun SearchScreen(
             }
         }
     }
+
+    if (showSourceSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSourceSheet = false },
+            containerColor = Color(0xFF18181C),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "切换短剧片源",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                if (sources.isEmpty()) {
+                    Text(
+                        text = "暂无可用片源，请检查服务器连接",
+                        color = Color(0xFF9E9EA8),
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    sources.forEach { src ->
+                        val selected = src.id == activeSourceId
+                        Surface(
+                            color = if (selected) Color(0xFF1D2B48) else Color(0xFF22222A),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showSourceSheet = false
+                                    if (!selected) {
+                                        scope.launch {
+                                            api.setActiveSource(src.id).onSuccess { newActive ->
+                                                activeSourceId = newActive
+                                                selectedCategoryId = null
+                                                activeSearch = null
+                                                searchQuery = ""
+                                                categories = emptyList()
+                                                page = 1
+                                                loadData(null, null, 1)
+                                                onSourceChanged()
+                                            }
+                                        }
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = src.name,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (src.version.isNotEmpty()) {
+                                        Text(
+                                            text = "v${src.version}",
+                                            color = Color(0xFF9E9EA8),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (selected) "当前使用" else "切换",
+                                    color = if (selected) Color(0xFF5291FF) else Color(0xFF9E9EA8),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+                androidx.compose.foundation.layout.Spacer(
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -300,8 +459,8 @@ private fun DramaCard(drama: DramaItem, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.72f)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF1E1E1E))
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF18181C))
         ) {
             AsyncImage(
                 model = drama.cover,

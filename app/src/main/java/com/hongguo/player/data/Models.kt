@@ -82,3 +82,10 @@ data class CachedEpisodeInfo(
     val fileSizeBytes: Long,
     val cachedAt: Long,
 )
+
+data class SourceItem(
+    val id: String,
+    val name: String,
+    val version: String = "",
+    val active: Boolean = false,
+)

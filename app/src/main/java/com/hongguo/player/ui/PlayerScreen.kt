@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +95,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -106,6 +108,7 @@ import com.hongguo.player.data.EpisodeItem
 import com.hongguo.player.data.OfflineCacheManager
 import com.hongguo.player.data.PlayInfo
 import com.hongguo.player.data.QualityOption
+import com.hongguo.player.data.SourceItem
 import com.hongguo.player.data.WatchHistoryItem
 import com.hongguo.player.network.HongguoApi
 import kotlinx.coroutines.delay
@@ -125,6 +128,7 @@ fun PlayerScreen(
     config: AppConfig,
     api: HongguoApi,
     offlineCache: OfflineCacheManager,
+    onSourceChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -144,6 +148,9 @@ fun PlayerScreen(
     var showFunctionMenu by remember { mutableStateOf(false) }
     var showCountdownSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
+    var sourcesList by remember { mutableStateOf<List<SourceItem>>(emptyList()) }
+    var activeSourceId by remember { mutableStateOf("hongguo") }
     var sliderMinutes by remember { mutableFloatStateOf(15f) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
 
@@ -181,8 +188,13 @@ fun PlayerScreen(
         val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
         ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build().apply {
                 playWhenReady = true
@@ -450,12 +462,14 @@ fun PlayerScreen(
         config.markEpisodePlayed(drama.id, ep.id)
         persistCurrentProgress(epIndex, episodes, forceSync = true)
 
-        val nextIndex = epIndex + 1
-        if (nextIndex < episodes.size) {
-            val nextId = episodes[nextIndex].id
-            if (!playInfoCache.containsKey(nextId)) {
-                launch {
-                    api.fetchPlayInfo(nextId).getOrNull()?.let { playInfoCache[nextId] = it }
+        for (offset in 1..2) {
+            val nextIndex = epIndex + offset
+            if (nextIndex < episodes.size) {
+                val nextId = episodes[nextIndex].id
+                if (!playInfoCache.containsKey(nextId) && offlineCache.getCachedFile(nextId) == null) {
+                    launch {
+                        api.fetchPlayInfo(nextId).getOrNull()?.let { playInfoCache[nextId] = it }
+                    }
                 }
             }
         }
@@ -703,7 +717,7 @@ fun PlayerScreen(
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     DouyinActionButton(
                                         icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -748,6 +762,20 @@ fun PlayerScreen(
                                         label = if (playbackSpeed == 1.0f) "倍速" else formatSpeedLabel(playbackSpeed),
                                         tint = if (playbackSpeed != 1.0f) Color(0xFF8CE99A) else Color.White,
                                         onClick = { showSpeedSheet = true }
+                                    )
+                                    // Source switcher button
+                                    DouyinActionButton(
+                                        icon = Icons.Default.SwapHoriz,
+                                        label = "换源",
+                                        onClick = {
+                                            scope.launch {
+                                                api.fetchSources().onSuccess { (active, list) ->
+                                                    activeSourceId = active
+                                                    sourcesList = list
+                                                }
+                                            }
+                                            showSourceSheet = true
+                                        }
                                     )
                                 }
                             }
@@ -1278,6 +1306,88 @@ fun PlayerScreen(
                                     text = "当前",
                                     color = Color(0xFF8CE99A),
                                     fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+
+    if (showSourceSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSourceSheet = false },
+            containerColor = Color(0xFF18181C),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "切换短剧片源",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                if (sourcesList.isEmpty()) {
+                    Text(
+                        text = "正在获取片源列表...",
+                        color = Color(0xFF9E9EA8),
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    sourcesList.forEach { src ->
+                        val selected = src.id == activeSourceId
+                        Surface(
+                            color = if (selected) Color(0xFF1D2B48) else Color(0xFF22222A),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showSourceSheet = false
+                                    if (!selected) {
+                                        scope.launch {
+                                            api.setActiveSource(src.id).onSuccess { newActive ->
+                                                activeSourceId = newActive
+                                                onSourceChanged()
+                                            }
+                                        }
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = src.name,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (src.version.isNotEmpty()) {
+                                        Text(
+                                            text = "v${src.version}",
+                                            color = Color(0xFF9E9EA8),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (selected) "当前使用" else "切换",
+                                    color = if (selected) Color(0xFF5291FF) else Color(0xFF9E9EA8),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
                         }
