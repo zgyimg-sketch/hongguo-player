@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v4.1.2 (2026-12-19)
+- **解决安全管家启发式误报（`a.gray.BulimiaTGen.f`）**：
+  - 将构建模式从 `Debug`（默认测试证书、`debuggable=true`）全面升级为正式签名 **`Release`** 构建（`V1/V2/V3` 签名、`debuggable=false`）。
+  - 启用 R8 代码压缩、混淆与资源裁剪（`isMinifyEnabled = true`、`isShrinkResources = true`），并完善 WireGuard JNI 与数据模型 ProGuard 保留规则。
+  - 加固 `AndroidManifest.xml`：关闭 `allowBackup`，改用 `network_security_config.xml` 规范声明网络安全策略。
+
 ## v4.1.1 (2026-12-16)
 - **剧集完整性修复**：增强服务端 `provider.mjs` 对 `DETAIL_REJECTED` 风控的双重默认设备重试机制，并在客户端选集弹窗新增「仅 3 集试看」提示条，支持一键点击重试拉取完整剧集或使用右侧「换源」切换其他片源。
 
