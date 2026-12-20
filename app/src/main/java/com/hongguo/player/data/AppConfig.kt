@@ -27,24 +27,19 @@ class AppConfig(context: Context) {
         get() = prefs.getBoolean("stop_on_background", true)
         set(value) = prefs.edit().putBoolean("stop_on_background", value).apply()
 
-    // ---- Proxy & WireGuard Settings ----
-    var proxyEnabled: Boolean
-        get() = prefs.getBoolean("proxy_enabled", false)
-        set(value) = prefs.edit().putBoolean("proxy_enabled", value).apply()
-
-    /**
-     * "smart_fnconnect": 智能分流（内网直连 / 外网 FN Connect 优先）
-     * "smart": 智能分流（内网直连优先，无法直连时走 WireGuard）
-     * "always_wg": 始终使用 WireGuard 代理
-     * "direct": 仅直连
-     */
-    var proxyNetworkMode: String
-        get() = prefs.getString("proxy_network_mode", "smart") ?: "smart"
-        set(value) = prefs.edit().putString("proxy_network_mode", value).apply()
+    // ---- Network Routing (LAN Direct / FN Connect) ----
+    var smartRouteEnabled: Boolean
+        get() = prefs.getBoolean("smart_route_enabled", true)
+        set(value) = prefs.edit().putBoolean("smart_route_enabled", value).apply()
 
     var fnConnectUrl: String
         get() = prefs.getString("fn_connect_url", DEFAULT_FNCONNECT_URL) ?: DEFAULT_FNCONNECT_URL
         set(value) = prefs.edit().putString("fn_connect_url", value.trim().trimEnd('/')).apply()
+
+    // ---- Bug Reporting ----
+    var autoBugReportEnabled: Boolean
+        get() = prefs.getBoolean("auto_bug_report_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_bug_report_enabled", value).apply()
 
     // ---- Server Account Sync (History & Favorites) ----
     var syncUsername: String
@@ -55,112 +50,8 @@ class AppConfig(context: Context) {
         get() = prefs.getString("sync_auth_token", "") ?: ""
         set(value) = prefs.edit().putString("sync_auth_token", value.trim()).apply()
 
-    var wgPrivateKey: String
-        get() = prefs.getString("wg_private_key", "") ?: ""
-        set(value) = prefs.edit().putString("wg_private_key", value.trim()).apply()
-
-    var wgAddress: String
-        get() = prefs.getString("wg_address", "10.8.0.2/24") ?: "10.8.0.2/24"
-        set(value) = prefs.edit().putString("wg_address", value.trim()).apply()
-
-    var wgDns: String
-        get() = prefs.getString("wg_dns", "223.5.5.5") ?: "223.5.5.5"
-        set(value) = prefs.edit().putString("wg_dns", value.trim()).apply()
-
-    var wgPeerPublicKey: String
-        get() = prefs.getString("wg_peer_public_key", "") ?: ""
-        set(value) = prefs.edit().putString("wg_peer_public_key", value.trim()).apply()
-
-    var wgPresharedKey: String
-        get() = prefs.getString("wg_preshared_key", "") ?: ""
-        set(value) = prefs.edit().putString("wg_preshared_key", value.trim()).apply()
-
-    var wgEndpoint: String
-        get() = prefs.getString("wg_endpoint", "") ?: ""
-        set(value) = prefs.edit().putString("wg_endpoint", value.trim()).apply()
-
-    var wgAllowedIps: String
-        get() = prefs.getString("wg_allowed_ips", "192.168.1.0/24") ?: "192.168.1.0/24"
-        set(value) = prefs.edit().putString("wg_allowed_ips", value.trim()).apply()
-
-    var wgPersistentKeepalive: String
-        get() = prefs.getString("wg_persistent_keepalive", "25") ?: "25"
-        set(value) = prefs.edit().putString("wg_persistent_keepalive", value.trim()).apply()
-
-    fun isWgConfigured(): Boolean =
-        wgPrivateKey.isNotBlank() &&
-            wgAddress.isNotBlank() &&
-            wgPeerPublicKey.isNotBlank() &&
-            wgEndpoint.isNotBlank()
-
-    fun buildWgConfigText(): String = buildString {
-        appendLine("[Interface]")
-        appendLine("PrivateKey = $wgPrivateKey")
-        appendLine("Address = $wgAddress")
-        if (wgDns.isNotBlank()) {
-            appendLine("DNS = $wgDns")
-        }
-        appendLine()
-        appendLine("[Peer]")
-        appendLine("PublicKey = $wgPeerPublicKey")
-        if (wgPresharedKey.isNotBlank()) {
-            appendLine("PresharedKey = $wgPresharedKey")
-        }
-        appendLine("Endpoint = $wgEndpoint")
-        appendLine("AllowedIPs = ${wgAllowedIps.ifBlank { "192.168.1.0/24" }}")
-        val ka = wgPersistentKeepalive.toIntOrNull()
-        if (ka != null && ka > 0) {
-            appendLine("PersistentKeepalive = $ka")
-        }
-    }
-
-    fun importWgConfText(raw: String): Boolean {
-        var section = ""
-        var priv = ""
-        var addr = ""
-        var dns = ""
-        var pub = ""
-        var psk = ""
-        var ep = ""
-        var allowed = ""
-        var ka = ""
-        raw.lines().forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith(";")) return@forEach
-            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                section = trimmed.lowercase()
-                return@forEach
-            }
-            val eqIdx = trimmed.indexOf('=')
-            if (eqIdx <= 0) return@forEach
-            val k = trimmed.substring(0, eqIdx).trim().lowercase()
-            val v = trimmed.substring(eqIdx + 1).trim()
-            when {
-                section == "[interface]" && k == "privatekey" -> priv = v
-                section == "[interface]" && k == "address" -> addr = v
-                section == "[interface]" && k == "dns" -> dns = v
-                section == "[peer]" && k == "publickey" -> pub = v
-                section == "[peer]" && k == "presharedkey" -> psk = v
-                section == "[peer]" && k == "endpoint" -> ep = v
-                section == "[peer]" && k == "allowedips" -> allowed = v
-                section == "[peer]" && k == "persistentkeepalive" -> ka = v
-            }
-        }
-        if (priv.isBlank() || pub.isBlank() || ep.isBlank()) return false
-        wgPrivateKey = priv
-        if (addr.isNotBlank()) wgAddress = addr
-        wgDns = dns
-        wgPeerPublicKey = pub
-        wgPresharedKey = psk
-        wgEndpoint = ep
-        if (allowed.isNotBlank()) wgAllowedIps = allowed
-        if (ka.isNotBlank()) wgPersistentKeepalive = ka
-        return true
-    }
-
     fun buildBaseUrl(host: String = serverHost, port: String = serverPort): String {
         val rawHost = host.trim().trimEnd('/')
-        if (rawHost.isEmpty()) return ""
         val withScheme = if (rawHost.startsWith("http://") || rawHost.startsWith("https://")) {
             rawHost
         } else {

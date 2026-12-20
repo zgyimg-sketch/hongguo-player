@@ -6,6 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,32 +28,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,23 +83,32 @@ import com.hongguo.player.data.AppConfig
 import com.hongguo.player.data.DramaItem
 import com.hongguo.player.data.OfflineCacheManager
 import com.hongguo.player.data.WatchHistoryItem
+import com.hongguo.player.network.BugReporter
 import com.hongguo.player.network.HongguoApi
-import com.hongguo.player.network.WireGuardManager
-import com.wireguard.android.backend.Tunnel
+import com.hongguo.player.network.NetworkRouter
 import kotlinx.coroutines.launch
 
 private enum class SettingsSubPage {
     MAIN,
     NETWORK,
     SERVER,
+    BUG_REPORT,
 }
+
+private val HarmonyBg = Color(0xFF000000)
+private val HarmonyCard = Color(0xFF18181C)
+private val HarmonyDivider = Color(0xFF26262D)
+private val HarmonyBlue = Color(0xFF0A59F7)
+private val HarmonySubtext = Color(0xFF8E8E98)
+private val DopamineCoral = Color(0xFFFF3B5C)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     config: AppConfig,
     api: HongguoApi,
-    wgManager: WireGuardManager,
+    networkRouter: NetworkRouter,
+    bugReporter: BugReporter,
     offlineCache: OfflineCacheManager,
     onOpenDrama: (DramaItem) -> Unit,
     onResumeHistory: (WatchHistoryItem) -> Unit,
@@ -110,20 +124,23 @@ fun SettingsScreen(
             SettingsMainPage(
                 config = config,
                 api = api,
-                wgManager = wgManager,
+                networkRouter = networkRouter,
+                bugReporter = bugReporter,
                 offlineCache = offlineCache,
                 onOpenDrama = onOpenDrama,
                 onResumeHistory = onResumeHistory,
                 onNavigateNetwork = { subPage = SettingsSubPage.NETWORK },
                 onNavigateServer = { subPage = SettingsSubPage.SERVER },
+                onNavigateBugReport = { subPage = SettingsSubPage.BUG_REPORT },
             )
         }
 
         SettingsSubPage.NETWORK -> {
-            NetworkProxySubPage(
+            NetworkRouteSubPage(
                 config = config,
-                wgManager = wgManager,
+                networkRouter = networkRouter,
                 onBack = { subPage = SettingsSubPage.MAIN },
+                onSaved = onSaved,
             )
         }
 
@@ -131,8 +148,17 @@ fun SettingsScreen(
             ServerSettingsSubPage(
                 config = config,
                 api = api,
+                networkRouter = networkRouter,
                 onBack = { subPage = SettingsSubPage.MAIN },
                 onSaved = onSaved,
+            )
+        }
+
+        SettingsSubPage.BUG_REPORT -> {
+            BugReportSubPage(
+                config = config,
+                bugReporter = bugReporter,
+                onBack = { subPage = SettingsSubPage.MAIN },
             )
         }
     }
@@ -143,549 +169,372 @@ fun SettingsScreen(
 private fun SettingsMainPage(
     config: AppConfig,
     api: HongguoApi,
-    wgManager: WireGuardManager,
+    networkRouter: NetworkRouter,
+    bugReporter: BugReporter,
     offlineCache: OfflineCacheManager,
     onOpenDrama: (DramaItem) -> Unit,
     onResumeHistory: (WatchHistoryItem) -> Unit,
     onNavigateNetwork: () -> Unit,
     onNavigateServer: () -> Unit,
+    onNavigateBugReport: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
+    var preferredQuality by remember { mutableStateOf(config.preferredQuality) }
+    var stopOnBackground by remember { mutableStateOf(config.stopOnBackground) }
+    var watchHistory by remember { mutableStateOf(config.getWatchHistory()) }
     var favorites by remember { mutableStateOf(config.getFavorites()) }
-    var historyList by remember { mutableStateOf(config.getWatchHistory()) }
+    var cachedEpisodes by remember { mutableStateOf(offlineCache.cachedEpisodes.values.toList()) }
+    var cachedTotalBytes by remember { mutableStateOf(offlineCache.totalCacheSizeBytes()) }
 
-    var syncUsername by remember { mutableStateOf(config.syncUsername) }
+    var syncUser by remember { mutableStateOf(config.syncUsername) }
     var syncToken by remember { mutableStateOf(config.syncAuthToken) }
+    var syncStatus by remember { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
-    var syncStatusMsg by remember { mutableStateOf<String?>(null) }
-    var showAuthSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(syncToken) {
-        if (syncToken.isNotEmpty()) {
-            syncing = true
-            api.syncAllWithServer().onSuccess { msg ->
-                historyList = config.getWatchHistory()
+    var showAuthSheet by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
+    var showCacheSheet by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        if (config.syncAuthToken.isNotEmpty()) {
+            api.syncAllWithServer().onSuccess {
+                watchHistory = config.getWatchHistory()
                 favorites = config.getFavorites()
-                syncStatusMsg = msg
-            }.onFailure { err ->
-                syncStatusMsg = "同步失败：${err.message ?: "请检查网络"}"
             }
-            syncing = false
         }
     }
 
-    val cachedDramas = offlineCache.getCachedDramas()
-    val totalCacheBytes = offlineCache.totalCacheSizeBytes()
+    val qualityDisplay = when (preferredQuality) {
+        "1080p" -> "1080p 超清"
+        "720p" -> "720p 高清"
+        "540p" -> "540p 标清"
+        else -> "自动选择"
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(HarmonyBg)
             .verticalScroll(rememberScrollState())
-            .padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // ---- 1. 云端账号同步模块 ----
-        Column(
+        // HarmonyOS Large Title Header
+        Text(
+            text = "我的",
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
+        )
+
+        // HarmonyOS Profile & Cloud Sync Card
+        Surface(
+            color = HarmonyCard,
+            shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .clickable {
+                    if (syncToken.isEmpty()) showAuthSheet = true
+                }
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudSync,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "多设备云同步",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (syncToken.isNotEmpty()) {
-                    Text(
-                        text = "退出账号",
-                        fontSize = 12.sp,
-                        color = Color(0xFFFF8787),
-                        modifier = Modifier.clickable {
-                            scope.launch {
-                                api.authLogout()
-                                syncToken = ""
-                                syncUsername = ""
-                                syncStatusMsg = "已退出云同步账号"
-                            }
-                        }
-                    )
-                }
-            }
-
-            Surface(
-                color = Color(0xFF18181C),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(DopamineCoral, Color(0xFF6C5CE7))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = if (syncToken.isNotEmpty()) Color(0xFF8CE99A) else Color(0xFFAAAAAA),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (syncToken.isNotEmpty()) "已登录：$syncUsername" else "未登录同步账号",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = syncStatusMsg ?: if (syncToken.isNotEmpty()) {
-                                "浏览记录与收藏自动同步到服务端"
+                            text = if (syncToken.isNotEmpty()) syncUser.ifBlank { "多巴胺账号" } else "登录多巴胺云同步",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = syncStatus ?: if (syncToken.isNotEmpty()) {
+                                "浏览记录与收藏跨设备自动同步"
                             } else {
-                                "登录后可在不同手机/网页间同步浏览记录与收藏"
+                                "登录后跨设备同步观看进度与收藏"
                             },
-                            color = Color(0xFFAAAAAA),
+                            color = HarmonySubtext,
                             fontSize = 12.sp,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (syncToken.isNotEmpty()) {
-                        OutlinedButton(
-                            enabled = !syncing,
-                            onClick = {
+                }
+                if (syncToken.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            color = Color(0xFF242838),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.clickable(enabled = !syncing) {
+                                syncing = true
                                 scope.launch {
-                                    syncing = true
                                     api.syncAllWithServer().onSuccess { msg ->
-                                        historyList = config.getWatchHistory()
+                                        syncStatus = msg
+                                        watchHistory = config.getWatchHistory()
                                         favorites = config.getFavorites()
-                                        syncStatusMsg = msg
-                                    }.onFailure { err ->
-                                        syncStatusMsg = "同步失败：${err.message ?: "网络异常"}"
+                                    }.onFailure {
+                                        syncStatus = "同步失败：${it.message}"
                                     }
                                     syncing = false
                                 }
                             }
                         ) {
-                            if (syncing) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text("立即同步", fontSize = 12.sp)
-                            }
+                            Text(
+                                text = if (syncing) "同步中" else "同步",
+                                color = Color(0xFF6BA5FF),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
                         }
-                    } else {
-                        Button(onClick = { showAuthSheet = true }) {
-                            Text("登录/注册", fontSize = 12.sp)
+                        Surface(
+                            color = Color(0xFF282024),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.clickable {
+                                config.syncAuthToken = ""
+                                config.syncUsername = ""
+                                syncToken = ""
+                                syncUser = ""
+                                syncStatus = null
+                            }
+                        ) {
+                            Text(
+                                text = "退出",
+                                color = Color(0xFFFF8A8A),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
                         }
                     }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = HarmonySubtext
+                    )
                 }
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-        // ---- 2. 浏览记录模块 ----
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // Watch History Strip
+        if (watchHistory.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "浏览记录（点击继续播放）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (historyList.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.History,
+                            contentDescription = null,
+                            tint = Color(0xFF6BA5FF),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "最近观看",
+                            color = HarmonySubtext,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     Text(
                         text = "清空",
+                        color = HarmonySubtext,
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable {
                             config.clearWatchHistory()
-                            historyList = emptyList()
-                            if (syncToken.isNotEmpty()) {
-                                scope.launch { api.clearRemoteHistory() }
-                            }
+                            watchHistory = emptyList()
                         }
                     )
                 }
-            }
-
-            if (historyList.isEmpty()) {
-                Text(
-                    text = "暂无观看记录",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            } else {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
-                    items(historyList, key = { it.dramaId }) { item ->
-                        Column(
-                            modifier = Modifier
-                                .width(104.dp)
-                                .clickable { onResumeHistory(item) }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.72f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF1E1E1E))
-                            ) {
-                                AsyncImage(
-                                    model = item.cover,
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.Transparent, Color(0xDD000000))
-                                            )
-                                        )
-                                        .padding(6.dp)
-                                ) {
-                                    Text(
-                                        text = "${item.episodeName} · ${formatShortMs(item.positionMs)}",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
+                    items(watchHistory, key = { it.dramaId }) { item ->
+                        MiniDramaCard(
+                            title = item.title,
+                            badge = item.episodeName,
+                            coverUrl = item.cover,
+                            onClick = { onResumeHistory(item) }
+                        )
                     }
                 }
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-        // ---- 3. 收藏模块 ----
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 16.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = null,
-                    tint = Color(0xFFFF3B5C),
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "我的收藏（${favorites.size}）",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            if (favorites.isEmpty()) {
-                Text(
-                    text = "暂无收藏剧集，看剧时双击画面或点右侧爱心即可收藏",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            } else {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(favorites, key = { it.id }) { drama ->
-                        Column(
-                            modifier = Modifier
-                                .width(104.dp)
-                                .clickable { onOpenDrama(drama) }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.72f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF1E1E1E))
-                            ) {
-                                AsyncImage(
-                                    model = drama.cover,
-                                    contentDescription = drama.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                IconButton(
-                                    onClick = {
-                                        val added = config.toggleFavorite(drama)
-                                        favorites = config.getFavorites()
-                                        if (syncToken.isNotEmpty() && !added) {
-                                            scope.launch { api.removeRemoteFavorite(drama.id) }
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x88000000))
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "取消收藏",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                if (drama.remarks.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth()
-                                            .background(Color(0x99000000))
-                                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                                    ) {
-                                        Text(
-                                            text = drama.remarks,
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = drama.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-        // ---- 4. 离线缓存模块 ----
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // Favorites Strip
+        if (favorites.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.DownloadDone,
+                        Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = Color(0xFF74C0FC),
-                        modifier = Modifier.size(20.dp)
+                        tint = DopamineCoral,
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "离线缓存（${formatBytes(totalCacheBytes)}）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "我的收藏 (${favorites.size})",
+                        color = HarmonySubtext,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-                if (cachedDramas.isNotEmpty()) {
-                    Text(
-                        text = "清空缓存",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { offlineCache.clearAll() }
-                    )
-                }
-            }
-
-            if (cachedDramas.isEmpty()) {
-                Text(
-                    text = "暂无离线缓存，可在播放页「选集 -> 缓存剧集」下载到本地离线观看",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            } else {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
-                    items(cachedDramas, key = { it.first.id }) { (drama, eps) ->
-                        Column(
-                            modifier = Modifier
-                                .width(104.dp)
-                                .clickable { onOpenDrama(drama) }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.72f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF1E1E1E))
-                            ) {
-                                AsyncImage(
-                                    model = drama.cover,
-                                    contentDescription = drama.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                IconButton(
-                                    onClick = { offlineCache.deleteCachedDrama(drama.id) },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x88000000))
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "删除缓存",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .background(Color(0xAA000000))
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "已缓存 ${eps.size} 集",
-                                        color = Color(0xFF74C0FC),
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Text(
-                                text = drama.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
+                    items(favorites, key = { it.id }) { drama ->
+                        MiniDramaCard(
+                            title = drama.title,
+                            badge = drama.remarks.ifBlank { "已收藏" },
+                            coverUrl = drama.cover,
+                            onClick = { onOpenDrama(drama) }
+                        )
                     }
                 }
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-        // ---- 5. 下级设置菜单入口 ----
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "系统设置",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+        // Group 1: Playback & Offline
+        HarmonySectionHeader("播放与离线")
+        HarmonyCardGroup {
+            HarmonySwitchRow(
+                icon = Icons.Default.PauseCircle,
+                iconBg = Color(0xFF1F3A68),
+                iconTint = Color(0xFF6BA5FF),
+                title = "切入后台暂停播放",
+                subtitle = "返回桌面或切换应用时自动暂停",
+                checked = stopOnBackground,
+                onCheckedChange = {
+                    stopOnBackground = it
+                    config.stopOnBackground = it
+                }
             )
-
-            SettingsMenuRow(
-                icon = Icons.Default.Shield,
-                iconTint = if (wgManager.tunnelState == Tunnel.State.UP ||
-                    wgManager.statusText.contains("FN Connect")
-                ) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary,
-                title = "代理与网络模式",
-                subtitle = "${networkModeLabel(config.proxyNetworkMode)} · ${wgManager.statusText}",
-                onClick = onNavigateNetwork,
+            HarmonyInsetDivider()
+            HarmonyNavRow(
+                icon = Icons.Default.HighQuality,
+                iconBg = Color(0xFF2C2358),
+                iconTint = Color(0xFFA78BFA),
+                title = "默认播放画质",
+                trailingText = qualityDisplay,
+                onClick = { showQualitySheet = true }
             )
-
-            SettingsMenuRow(
-                icon = Icons.Default.Settings,
-                iconTint = MaterialTheme.colorScheme.primary,
-                title = "服务器连接设置",
-                subtitle = config.buildBaseUrl(),
-                onClick = onNavigateServer,
+            HarmonyInsetDivider()
+            HarmonyNavRow(
+                icon = Icons.Default.DownloadDone,
+                iconBg = Color(0xFF163D2B),
+                iconTint = Color(0xFF4ADE80),
+                title = "离线缓存管理",
+                trailingText = if (cachedEpisodes.isEmpty()) "0 集" else "${cachedEpisodes.size} 集 · ${formatBytes(cachedTotalBytes)}",
+                onClick = {
+                    cachedEpisodes = offlineCache.cachedEpisodes.values.toList()
+                    cachedTotalBytes = offlineCache.totalCacheSizeBytes()
+                    showCacheSheet = true
+                }
             )
-
-            Text(
-                text = "红果短剧 v4.1.2 · 仅支持 H.264 / H.265 手机硬件解码",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-            Spacer(Modifier.height(12.dp))
         }
+
+        // Group 2: Network & Server (HarmonyOS unified)
+        HarmonySectionHeader("网络与服务")
+        HarmonyCardGroup {
+            HarmonyNavRow(
+                icon = Icons.Default.Language,
+                iconBg = Color(0xFF173B5E),
+                iconTint = Color(0xFF38BDF8),
+                title = "网络与智能分流",
+                subtitle = "内网直连优先 · 外网自动走 FN Connect",
+                trailingText = networkRouter.activeRouteLabel,
+                onClick = onNavigateNetwork
+            )
+            HarmonyInsetDivider()
+            HarmonyNavRow(
+                icon = Icons.Default.Dns,
+                iconBg = Color(0xFF282834),
+                iconTint = Color(0xFFB4B4C6),
+                title = "服务器连接设置",
+                subtitle = config.buildBaseUrl().ifBlank { "未配置服务器地址" },
+                onClick = onNavigateServer
+            )
+        }
+
+        // Group 3: Feedback & Diagnostics
+        HarmonySectionHeader("诊断与反馈")
+        HarmonyCardGroup {
+            val pending = bugReporter.getPendingCount()
+            HarmonyNavRow(
+                icon = Icons.Default.BugReport,
+                iconBg = Color(0xFF421C24),
+                iconTint = DopamineCoral,
+                title = "问题反馈与 Bug 上报",
+                subtitle = if (config.autoBugReportEnabled) "已开启自动异常收集，随版本更新修复" else "手动登记问题传回服务器",
+                trailingText = if (pending > 0) "待传 $pending" else "",
+                onClick = onNavigateBugReport
+            )
+        }
+
+        Text(
+            text = "多巴胺 v5.0.0 · 仅支持 H.264 / H.265 手机硬件解码",
+            fontSize = 12.sp,
+            color = Color(0xFF666672),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 6.dp, bottom = 16.dp)
+        )
     }
 
+    // Auth Modal Sheet
     if (showAuthSheet) {
-        var username by remember { mutableStateOf("") }
+        var username by remember { mutableStateOf(config.syncUsername) }
         var password by remember { mutableStateOf("") }
         var isRegister by remember { mutableStateOf(false) }
+        var authMsg by remember { mutableStateOf<String?>(null) }
         var authBusy by remember { mutableStateOf(false) }
-        var authErr by remember { mutableStateOf<String?>(null) }
 
-        ModalBottomSheet(onDismissRequest = { showAuthSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showAuthSheet = false },
+            containerColor = HarmonyCard,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -694,67 +543,208 @@ private fun SettingsMainPage(
             ) {
                 Text(
                     text = if (isRegister) "注册云同步账号" else "登录云同步账号",
-                    fontSize = 17.sp,
+                    color = Color.White,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
-                OutlinedTextField(
+                HarmonyTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("用户名（3-20 位字母/数字/中文）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    label = "用户名"
                 )
-                OutlinedTextField(
+                HarmonyTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("密码（6-64 位）") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    label = "密码",
+                    isPassword = true
                 )
-                if (authErr != null) {
-                    Text(authErr!!, color = Color(0xFFFF8787), fontSize = 12.sp)
+                authMsg?.let {
+                    Text(it, color = Color(0xFFFF8A8A), fontSize = 12.sp)
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { isRegister = !isRegister },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isRegister) "已有账号？去登录" else "没有账号？去注册", fontSize = 13.sp)
+                    }
+                    Button(
+                        enabled = !authBusy,
+                        onClick = {
+                            authBusy = true
+                            authMsg = null
+                            scope.launch {
+                                val res = if (isRegister) api.authRegister(username, password)
+                                else api.authLogin(username, password)
+                                if (res.isSuccess) {
+                                    syncUser = config.syncUsername
+                                    syncToken = config.syncAuthToken
+                                    showAuthSheet = false
+                                    api.syncAllWithServer().onSuccess { msg ->
+                                        syncStatus = msg
+                                        watchHistory = config.getWatchHistory()
+                                        favorites = config.getFavorites()
+                                    }
+                                } else {
+                                    authMsg = res.exceptionOrNull()?.message ?: "操作失败"
+                                }
+                                authBusy = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = HarmonyBlue),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (authBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        } else {
+                            Text(if (isRegister) "注册并同步" else "登录并同步")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
+    // Quality Sheet
+    if (showQualitySheet) {
+        val options = listOf(
+            "auto" to "自动选择（推荐）",
+            "1080p" to "1080p 超清",
+            "720p" to "720p 高清",
+            "540p" to "540p 标清",
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showQualitySheet = false },
+            containerColor = HarmonyCard,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("默认播放画质", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                options.forEach { (key, label) ->
+                    val selected = preferredQuality == key
+                    Surface(
+                        color = if (selected) Color(0xFF1A2A4A) else Color(0xFF22222A),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                preferredQuality = key
+                                config.preferredQuality = key
+                                showQualitySheet = false
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, color = Color.White, fontSize = 15.sp)
+                            if (selected) {
+                                Text("当前", color = Color(0xFF6BA5FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
+    // Offline Cache Sheet
+    if (showCacheSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCacheSheet = false },
+            containerColor = HarmonyCard,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isRegister) "已有账号？去登录" else "没有账号？去注册",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable {
-                            isRegister = !isRegister
-                            authErr = null
-                        }
+                        text = "离线缓存 (${cachedEpisodes.size} 集 · ${formatBytes(cachedTotalBytes)})",
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                    Button(
-                        enabled = !authBusy && username.isNotBlank() && password.length >= 6,
-                        onClick = {
-                            scope.launch {
-                                authBusy = true
-                                authErr = null
-                                val res = if (isRegister) {
-                                    api.authRegister(username, password)
-                                } else {
-                                    api.authLogin(username, password)
+                    if (cachedEpisodes.isNotEmpty()) {
+                        Text(
+                            text = "全部清空",
+                            color = Color(0xFFFF8A8A),
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable {
+                                offlineCache.clearAll()
+                                cachedEpisodes = emptyList()
+                                cachedTotalBytes = 0L
+                            }
+                        )
+                    }
+                }
+                if (cachedEpisodes.isEmpty()) {
+                    Text(
+                        text = "暂无离线缓存剧集，可在播放页选集菜单中点击缓存",
+                        color = HarmonySubtext,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    cachedEpisodes.take(15).forEach { ep ->
+                        Surface(
+                            color = Color(0xFF22222A),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${ep.dramaTitle} · ${ep.episodeName}",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = formatBytes(ep.fileSizeBytes),
+                                        color = HarmonySubtext,
+                                        fontSize = 11.sp
+                                    )
                                 }
-                                authBusy = false
-                                res.onSuccess { uname ->
-                                    syncUsername = uname
-                                    syncToken = config.syncAuthToken
-                                    showAuthSheet = false
-                                }.onFailure { err ->
-                                    authErr = err.message ?: "操作失败"
+                                IconButton(
+                                    onClick = {
+                                        offlineCache.deleteCachedEpisode(ep.episodeId)
+                                        cachedEpisodes = offlineCache.cachedEpisodes.values.toList()
+                                        cachedTotalBytes = offlineCache.totalCacheSizeBytes()
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "删除", tint = HarmonySubtext)
                                 }
                             }
-                        }
-                    ) {
-                        if (authBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text(if (isRegister) "注册并同步" else "登录并同步")
                         }
                     }
                 }
@@ -765,74 +755,430 @@ private fun SettingsMainPage(
 }
 
 @Composable
-private fun SettingsMenuRow(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
+private fun NetworkRouteSubPage(
+    config: AppConfig,
+    networkRouter: NetworkRouter,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
 ) {
-    Surface(
-        color = Color(0xFF18181C),
-        shape = RoundedCornerShape(20.dp),
+    var smartEnabled by remember { mutableStateOf(config.smartRouteEnabled) }
+    var fnUrl by remember { mutableStateOf(config.fnConnectUrl) }
+    var checking by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf(networkRouter.lastStatusMessage) }
+    val scope = rememberCoroutineScope()
+
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .fillMaxSize()
+            .background(HarmonyBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(
+        HarmonySubPageHeader(title = "网络与智能分流", onBack = onBack)
+
+        HarmonyCardGroup {
+            HarmonySwitchRow(
+                icon = Icons.Default.Language,
+                iconBg = Color(0xFF173B5E),
+                iconTint = Color(0xFF38BDF8),
+                title = "自动智能分流",
+                subtitle = "局域网内优先直连，外出自动切换 FN Connect",
+                checked = smartEnabled,
+                onCheckedChange = {
+                    smartEnabled = it
+                    config.smartRouteEnabled = it
+                }
+            )
+            HarmonyInsetDivider()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("FN Connect 外网地址", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                HarmonyTextField(
+                    value = fnUrl,
+                    onValueChange = { fnUrl = it },
+                    label = "例如 https://example.fnos.net/hongguo"
+                )
+            }
+        }
+
+        HarmonySectionHeader("当前通道状态")
+        HarmonyCardGroup {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = networkRouter.activeRouteLabel,
+                    color = if (networkRouter.isUsingFnConnect) Color(0xFF38BDF8) else Color(0xFF4ADE80),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = statusText,
+                    color = HarmonySubtext,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        Button(
+            enabled = !checking,
+            onClick = {
+                config.smartRouteEnabled = smartEnabled
+                config.fnConnectUrl = fnUrl
+                checking = true
+                scope.launch {
+                    statusText = networkRouter.evaluateAndApply()
+                    checking = false
+                    onSaved()
+                }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = HarmonyBlue),
+            shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(46.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = subtitle,
-                        color = Color(0xFFAAAAAA),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            if (checking) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+            } else {
+                Text("保存并检测网络通道", fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = Color(0xFF888888),
-                modifier = Modifier.size(20.dp)
-            )
         }
     }
 }
 
 @Composable
-private fun SubPageHeader(
+private fun ServerSettingsSubPage(
+    config: AppConfig,
+    api: HongguoApi,
+    networkRouter: NetworkRouter,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    var host by remember { mutableStateOf(config.serverHost) }
+    var port by remember { mutableStateOf(config.serverPort) }
+    var token by remember { mutableStateOf(config.token) }
+    var showToken by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(HarmonyBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        HarmonySubPageHeader(title = "服务器连接设置", onBack = onBack)
+
+        HarmonyCardGroup {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HarmonyTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = "内网服务器地址（如 http://192.168.1.100）"
+                )
+                HarmonyTextField(
+                    value = port,
+                    onValueChange = { port = it },
+                    label = "服务端口（如 8787）",
+                    keyboardType = KeyboardType.Number
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text("访问密码（TOKEN）", fontSize = 13.sp) },
+                    singleLine = true,
+                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showToken = !showToken }) {
+                            Icon(
+                                imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = HarmonySubtext
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = HarmonyBlue,
+                        unfocusedBorderColor = Color(0xFF2E2E36),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = HarmonyBlue,
+                        unfocusedLabelColor = HarmonySubtext,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        testResult?.let { msg ->
+            Surface(
+                color = HarmonyCard,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = msg,
+                    color = if (msg.startsWith("连接成功")) Color(0xFF4ADE80) else Color(0xFFFF8A8A),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedButton(
+                enabled = !testing,
+                onClick = {
+                    testing = true
+                    testResult = null
+                    scope.launch {
+                        val res = api.testConnection(host, port, token)
+                        testResult = res.fold(
+                            onSuccess = { it },
+                            onFailure = { "连接失败：${it.message}" }
+                        )
+                        testing = false
+                    }
+                },
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("测试连接", fontSize = 14.sp)
+                }
+            }
+
+            Button(
+                onClick = {
+                    config.serverHost = host
+                    config.serverPort = port
+                    config.token = token
+                    networkRouter.evaluateAsync()
+                    testResult = "已保存服务器配置"
+                    onSaved()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = HarmonyBlue),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+            ) {
+                Text("保存设置", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BugReportSubPage(
+    config: AppConfig,
+    bugReporter: BugReporter,
+    onBack: () -> Unit,
+) {
+    var autoReport by remember { mutableStateOf(config.autoBugReportEnabled) }
+    var selectedCategory by remember { mutableStateOf("playback") }
+    var description by remember { mutableStateOf("") }
+    var includeLogs by remember { mutableStateOf(true) }
+    var submitting by remember { mutableStateOf(false) }
+    var resultMsg by remember { mutableStateOf<String?>(null) }
+    var lastSummary by remember { mutableStateOf(bugReporter.getLastManualSummary()) }
+    val scope = rememberCoroutineScope()
+
+    val categories = listOf(
+        "playback" to "播放卡顿/失败",
+        "episodes" to "剧集缺失/仅3集",
+        "crash" to "闪退/报错",
+        "ui" to "界面显示问题",
+        "other" to "其他建议",
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(HarmonyBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        HarmonySubPageHeader(title = "问题反馈与 Bug 上报", onBack = onBack)
+
+        HarmonyCardGroup {
+            HarmonySwitchRow(
+                icon = Icons.Default.CloudSync,
+                iconBg = Color(0xFF1F3A68),
+                iconTint = Color(0xFF6BA5FF),
+                title = "自动收集崩溃与异常",
+                subtitle = "遇到闪退或播放失败时自动传回你的服务器",
+                checked = autoReport,
+                onCheckedChange = {
+                    autoReport = it
+                    config.autoBugReportEnabled = it
+                }
+            )
+        }
+
+        HarmonySectionHeader("手动登记问题")
+        HarmonyCardGroup {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("问题分类", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.forEach { (key, label) ->
+                        val selected = selectedCategory == key
+                        Surface(
+                            color = if (selected) HarmonyBlue else Color(0xFF24242C),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.clickable { selectedCategory = key }
+                        ) {
+                            Text(
+                                text = label,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("请描述遇到的问题或剧名/集数", fontSize = 13.sp) },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = HarmonyBlue,
+                        unfocusedBorderColor = Color(0xFF2E2E36),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = HarmonyBlue,
+                        unfocusedLabelColor = HarmonySubtext,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("附带最近运行诊断日志", color = Color(0xFFD0D0DC), fontSize = 13.sp)
+                    Switch(
+                        checked = includeLogs,
+                        onCheckedChange = { includeLogs = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = HarmonyBlue,
+                            uncheckedThumbColor = Color(0xFFB0B0BC),
+                            uncheckedTrackColor = Color(0xFF34343E),
+                        )
+                    )
+                }
+            }
+        }
+
+        resultMsg?.let { msg ->
+            Surface(
+                color = HarmonyCard,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = msg,
+                    color = if (msg.startsWith("提交成功")) Color(0xFF4ADE80) else Color(0xFFFF8A8A),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
+        if (lastSummary.isNotBlank()) {
+            Text(
+                text = "最近登记：$lastSummary",
+                color = HarmonySubtext,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        Button(
+            enabled = !submitting && description.isNotBlank(),
+            onClick = {
+                submitting = true
+                resultMsg = null
+                scope.launch {
+                    val res = bugReporter.submitManual(selectedCategory, description, includeLogs)
+                    res.onSuccess { bugId ->
+                        resultMsg = "提交成功（编号 $bugId），下次更新时将一并排查修复"
+                        lastSummary = bugReporter.getLastManualSummary()
+                        description = ""
+                    }.onFailure {
+                        resultMsg = "提交失败：${it.message ?: "请检查服务器连接"}"
+                    }
+                    submitting = false
+                }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = HarmonyBlue),
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+        ) {
+            if (submitting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+            } else {
+                Text("提交 Bug 记录到服务器", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HarmonySubPageHeader(
     title: String,
     onBack: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         IconButton(onClick = onBack) {
             Icon(
@@ -843,7 +1189,7 @@ private fun SubPageHeader(
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
@@ -851,405 +1197,223 @@ private fun SubPageHeader(
 }
 
 @Composable
-private fun NetworkProxySubPage(
-    config: AppConfig,
-    wgManager: WireGuardManager,
-    onBack: () -> Unit,
-) {
-    var proxyEnabled by remember { mutableStateOf(config.proxyEnabled) }
-    var editMode by remember { mutableStateOf(config.proxyNetworkMode) }
-    var fnConnectUrl by remember { mutableStateOf(config.fnConnectUrl) }
-    var wgPriv by remember { mutableStateOf(config.wgPrivateKey) }
-    var wgAddr by remember { mutableStateOf(config.wgAddress) }
-    var wgDns by remember { mutableStateOf(config.wgDns) }
-    var wgPub by remember { mutableStateOf(config.wgPeerPublicKey) }
-    var wgPsk by remember { mutableStateOf(config.wgPresharedKey) }
-    var wgEp by remember { mutableStateOf(config.wgEndpoint) }
-    var wgAllowed by remember { mutableStateOf(config.wgAllowedIps) }
-    var wgKa by remember { mutableStateOf(config.wgPersistentKeepalive) }
-    var confImportText by remember { mutableStateOf("") }
-    var importMsg by remember { mutableStateOf<String?>(null) }
-    var showImportBox by remember { mutableStateOf(false) }
+private fun HarmonySectionHeader(text: String) {
+    Text(
+        text = text,
+        color = HarmonySubtext,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 8.dp, bottom = 0.dp)
+    )
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+@Composable
+private fun HarmonyCardGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        color = HarmonyCard,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        SubPageHeader(title = "代理与网络模式", onBack = onBack)
-        HorizontalDivider()
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                color = Color(0xFF18181C),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("启用外网代理 / 智能切换", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = wgManager.statusText,
-                            color = Color(0xFF8CE99A),
-                            fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = proxyEnabled,
-                        onCheckedChange = { checked ->
-                            proxyEnabled = checked
-                            config.proxyEnabled = checked
-                            wgManager.evaluateAsync()
-                        }
-                    )
-                }
-            }
-
-            Text("网络模式", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            val modes = listOf(
-                Triple("smart_fnconnect", "智能分流（内网直连 / 外网 FN Connect）", "内网可达直连；外网优先走 FN Connect，不可达时回退 WireGuard"),
-                Triple("smart", "智能分流（内网直连 / 外网 WireGuard）", "内网能正常访问时不经过代理，外网自动启用 WireGuard"),
-                Triple("always_wg", "全局 WireGuard 代理", "开启后始终通过 WireGuard 隧道访问"),
-                Triple("direct", "仅直连", "始终直连，不经过任何代理")
-            )
-            modes.forEach { (key, title, desc) ->
-                val selected = editMode == key
-                Surface(
-                    color = if (selected) Color(0xFF2D2D2D) else Color(0xFF1A1A1A),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { editMode = key }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selected, onClick = { editMode = key })
-                        Column(modifier = Modifier.padding(start = 6.dp)) {
-                            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(desc, color = Color(0xFFAAAAAA), fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = fnConnectUrl,
-                onValueChange = { fnConnectUrl = it },
-                label = { Text("FN Connect 外网地址（如 https://your-nas.fnos.net/hongguo）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            HorizontalDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("WireGuard 节点参数", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = if (showImportBox) "收起导入" else "粘贴 .conf 导入",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { showImportBox = !showImportBox }
-                )
-            }
-
-            if (showImportBox) {
-                OutlinedTextField(
-                    value = confImportText,
-                    onValueChange = { confImportText = it },
-                    label = { Text("粘贴 WireGuard .conf 配置内容") },
-                    minLines = 4,
-                    maxLines = 8,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = {
-                        if (config.importWgConfText(confImportText)) {
-                            wgPriv = config.wgPrivateKey
-                            wgAddr = config.wgAddress
-                            wgDns = config.wgDns
-                            wgPub = config.wgPeerPublicKey
-                            wgPsk = config.wgPresharedKey
-                            wgEp = config.wgEndpoint
-                            wgAllowed = config.wgAllowedIps
-                            wgKa = config.wgPersistentKeepalive
-                            importMsg = "导入成功，请点击下方保存并应用"
-                            showImportBox = false
-                        } else {
-                            importMsg = "配置格式无效（需包含 PrivateKey、PublicKey、Endpoint）"
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("解析并填充")
-                }
-            }
-
-            if (importMsg != null) {
-                Text(importMsg!!, fontSize = 12.sp, color = Color(0xFF8CE99A))
-            }
-
-            OutlinedTextField(
-                value = wgPriv,
-                onValueChange = { wgPriv = it },
-                label = { Text("本地私钥 (PrivateKey)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgAddr,
-                onValueChange = { wgAddr = it },
-                label = { Text("本地虚拟 IP (Address，如 10.8.0.2/24)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgDns,
-                onValueChange = { wgDns = it },
-                label = { Text("DNS（可选，如 223.5.5.5）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgPub,
-                onValueChange = { wgPub = it },
-                label = { Text("服务端公钥 (Peer PublicKey)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgPsk,
-                onValueChange = { wgPsk = it },
-                label = { Text("预共享密钥 (PresharedKey，可选)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgEp,
-                onValueChange = { wgEp = it },
-                label = { Text("服务器地址与端口 (Endpoint，如 xxx.com:51820)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgAllowed,
-                onValueChange = { wgAllowed = it },
-                label = { Text("允许网段 (AllowedIPs，如 192.168.1.0/24)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = wgKa,
-                onValueChange = { wgKa = it.filter { ch -> ch.isDigit() } },
-                label = { Text("心跳间隔 (PersistentKeepalive，默认 25)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = {
-                    config.proxyNetworkMode = editMode
-                    config.fnConnectUrl = fnConnectUrl
-                    config.wgPrivateKey = wgPriv
-                    config.wgAddress = wgAddr
-                    config.wgDns = wgDns
-                    config.wgPeerPublicKey = wgPub
-                    config.wgPresharedKey = wgPsk
-                    config.wgEndpoint = wgEp
-                    config.wgAllowedIps = wgAllowed
-                    config.wgPersistentKeepalive = wgKa
-                    wgManager.evaluateAsync()
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("保存并立即应用")
-            }
-            Spacer(Modifier.height(24.dp))
-        }
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
 @Composable
-private fun ServerSettingsSubPage(
-    config: AppConfig,
-    api: HongguoApi,
-    onBack: () -> Unit,
-    onSaved: () -> Unit,
+private fun HarmonyInsetDivider() {
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = HarmonyDivider,
+        modifier = Modifier.padding(start = 60.dp, end = 16.dp)
+    )
+}
+
+@Composable
+private fun HarmonyNavRow(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    title: String,
+    subtitle: String = "",
+    trailingText: String = "",
+    onClick: () -> Unit,
 ) {
-    var host by remember { mutableStateOf(config.serverHost) }
-    var port by remember { mutableStateOf(config.serverPort) }
-    var token by remember { mutableStateOf(config.token) }
-    var showToken by remember { mutableStateOf(false) }
-
-    var testing by remember { mutableStateOf(false) }
-    var statusMsg by remember { mutableStateOf<String?>(null) }
-    var statusSuccess by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    Column(
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        SubPageHeader(title = "服务器连接设置", onBack = onBack)
-        HorizontalDivider()
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
         ) {
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                label = { Text("服务器地址（IP 或域名）") },
-                placeholder = { Text("http://192.168.1.100") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = port,
-                onValueChange = { port = it.filter { ch -> ch.isDigit() } },
-                label = { Text("端口号（HTTPS 默认留空）") },
-                placeholder = { Text("8787") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text("访问密码（TOKEN）") },
-                placeholder = { Text("输入服务端的 TOKEN 密码") },
-                singleLine = true,
-                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { showToken = !showToken }) {
-                        Icon(
-                            imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = if (showToken) "隐藏密码" else "显示密码",
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        testing = true
-                        statusMsg = null
-                        scope.launch {
-                            val res = api.testConnection(host, port, token)
-                            testing = false
-                            res.onSuccess {
-                                statusSuccess = true
-                                statusMsg = it
-                            }.onFailure { err ->
-                                statusSuccess = false
-                                statusMsg = "连接失败：${err.message ?: "请检查地址/端口/密码"}"
-                            }
-                        }
-                    },
-                    enabled = !testing,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (testing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.size(8.dp))
-                    }
-                    Text("测试连接")
-                }
-
-                Button(
-                    onClick = {
-                        config.serverHost = host
-                        config.serverPort = port
-                        config.token = token
-                        statusSuccess = true
-                        statusMsg = "配置已保存"
-                        onSaved()
-                    },
-                    enabled = !testing,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("保存并生效")
-                }
-            }
-
-            if (statusMsg != null) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (statusSuccess) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer
-                        }
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = statusMsg ?: "",
-                        color = if (statusSuccess) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        },
-                        modifier = Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = HarmonySubtext,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
+        if (trailingText.isNotBlank()) {
+            Text(
+                text = trailingText,
+                color = HarmonySubtext,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = Color(0xFF5A5A66),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
-private fun networkModeLabel(mode: String): String = when (mode) {
-    "smart_fnconnect" -> "智能分流（内网 / FN Connect）"
-    "smart" -> "智能分流（内网 / WireGuard）"
-    "always_wg" -> "全局 WireGuard 代理"
-    "direct" -> "仅直连"
-    else -> "智能分流"
+@Composable
+private fun HarmonySwitchRow(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    title: String,
+    subtitle: String = "",
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = HarmonySubtext, fontSize = 12.sp)
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = HarmonyBlue,
+                uncheckedThumbColor = Color(0xFFB0B0BC),
+                uncheckedTrackColor = Color(0xFF34343E),
+            )
+        )
+    }
 }
 
-private fun formatShortMs(ms: Long): String {
-    val totalSec = (ms / 1000).coerceAtLeast(0)
-    val min = totalSec / 60
-    val sec = totalSec % 60
-    return "%02d:%02d".format(min, sec)
+@Composable
+private fun HarmonyTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, fontSize = 13.sp) },
+        singleLine = true,
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = HarmonyBlue,
+            unfocusedBorderColor = Color(0xFF2E2E36),
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            focusedLabelColor = HarmonyBlue,
+            unfocusedLabelColor = HarmonySubtext,
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun MiniDramaCard(
+    title: String,
+    badge: String,
+    coverUrl: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(92.dp)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF22222A))
+        ) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Surface(
+                color = Color(0x99000000),
+                shape = RoundedCornerShape(topEnd = 6.dp),
+                modifier = Modifier.align(Alignment.BottomStart)
+            ) {
+                Text(
+                    text = badge,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Text(
+            text = title,
+            color = Color(0xFFE4E4EC),
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 MB"
-    val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1024.0) {
-        "%.2f GB".format(mb / 1024.0)
-    } else {
-        "%.1f MB".format(mb)
-    }
+    if (bytes < 1024L) return "${bytes}B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format("%.1fKB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format("%.1fMB", mb)
+    return String.format("%.2fGB", mb / 1024.0)
 }

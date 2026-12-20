@@ -1,6 +1,5 @@
 package com.hongguo.player
 
-import android.app.Activity
 import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
@@ -8,31 +7,34 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -47,14 +49,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hongguo.player.data.AppConfig
 import com.hongguo.player.data.OfflineCacheManager
+import com.hongguo.player.network.BugReporter
 import com.hongguo.player.network.HongguoApi
-import com.hongguo.player.network.WireGuardManager
+import com.hongguo.player.network.NetworkRouter
 import com.hongguo.player.ui.PlayerScreen
 import com.hongguo.player.ui.SearchScreen
 import com.hongguo.player.ui.SettingsScreen
@@ -62,18 +67,17 @@ import kotlinx.coroutines.delay
 
 enum class MainTab {
     HOME,
-    SEARCH,
-    SETTINGS,
+    DISCOVER,
+    MINE,
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Pure black status bar & dark navigation bar
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = android.graphics.Color.BLACK
-        window.navigationBarColor = android.graphics.Color.parseColor("#121212")
+        window.navigationBarColor = android.graphics.Color.parseColor("#0D0D10")
 
         val insetsController = WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -83,55 +87,44 @@ class MainActivity : ComponentActivity() {
 
         val config = AppConfig(applicationContext)
         val api = HongguoApi(config)
-        val wgManager = WireGuardManager(applicationContext, config, api)
+        val networkRouter = NetworkRouter(applicationContext, config, api)
+        val bugReporter = BugReporter(applicationContext, config, api)
         val offlineCache = OfflineCacheManager(applicationContext, config, api)
+
+        bugReporter.installCrashHandler()
 
         val harmonyColorScheme = darkColorScheme(
             primary = Color(0xFF0A59F7),
             onPrimary = Color.White,
             primaryContainer = Color(0xFF1A3A7A),
             onPrimaryContainer = Color.White,
-            background = Color(0xFF0B0B0E),
+            secondary = Color(0xFFFF3B5C),
+            onSecondary = Color.White,
+            background = Color(0xFF000000),
             onBackground = Color.White,
-            surface = Color(0xFF16161B),
+            surface = Color(0xFF18181C),
             onSurface = Color.White,
-            surfaceVariant = Color(0xFF22222A),
-            onSurfaceVariant = Color(0xFFA0A0AC),
+            surfaceVariant = Color(0xFF24242A),
+            onSurfaceVariant = Color(0xFF9898A4),
         )
 
         setContent {
             MaterialTheme(colorScheme = harmonyColorScheme) {
-                val vpnPermissionLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.StartActivityForResult()
-                ) { res ->
-                    if (res.resultCode == Activity.RESULT_OK) {
-                        wgManager.evaluateAsync()
-                    }
-                }
-
                 DisposableEffect(Unit) {
-                    wgManager.startNetworkMonitor()
+                    networkRouter.startMonitor()
                     onDispose {
-                        wgManager.stopNetworkMonitor()
+                        networkRouter.stopMonitor()
                     }
                 }
 
                 LaunchedEffect(Unit) {
-                    if (config.proxyEnabled) {
-                        wgManager.evaluateAndApply()
-                    }
+                    networkRouter.evaluateAndApply()
+                    bugReporter.flushPendingAsync()
                     if (config.syncAuthToken.isNotEmpty()) {
                         api.syncAllWithServer()
                     }
                 }
 
-                LaunchedEffect(wgManager.needsVpnPermission) {
-                    if (wgManager.needsVpnPermission) {
-                        wgManager.prepareVpnIntent()?.let { intent ->
-                            vpnPermissionLauncher.launch(intent)
-                        }
-                    }
-                }
                 var currentTab by remember { mutableStateOf(MainTab.HOME) }
                 var refreshTrigger by remember { mutableIntStateOf(0) }
 
@@ -141,7 +134,6 @@ class MainActivity : ComponentActivity() {
                 var activePositionMs by remember { mutableLongStateOf(initialLastPlayed?.positionMs ?: 0L) }
                 var homeInitError by remember { mutableStateOf<String?>(null) }
 
-                // Countdown timer state (seconds remaining, null = disabled)
                 var countdownSeconds by remember { mutableStateOf<Int?>(null) }
 
                 LaunchedEffect(countdownSeconds) {
@@ -154,12 +146,10 @@ class MainActivity : ComponentActivity() {
                     countdownSeconds = sec - 1
                 }
 
-                // Keep status bar visible on all tabs so top-left time and pull-down menu remain accessible
                 LaunchedEffect(currentTab) {
                     insetsController.show(WindowInsetsCompat.Type.statusBars())
                 }
 
-                // Follow system brightness dynamically + boost video brightness on HOME tab
                 var brightnessTick by remember { mutableIntStateOf(0) }
                 DisposableEffect(Unit) {
                     val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -186,7 +176,6 @@ class MainActivity : ComponentActivity() {
                             128
                         }
                         val sysNorm = (sysInt / 255f).coerceIn(0.05f, 1.0f)
-                        // Boost video brightness moderately while staying responsive to phone brightness
                         lp.screenBrightness = (sysNorm * 1.25f + 0.08f).coerceIn(0.25f, 1.0f)
                     } else {
                         lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -194,7 +183,6 @@ class MainActivity : ComponentActivity() {
                     window.attributes = lp
                 }
 
-                // Load first recommended drama if no watch history exists
                 LaunchedEffect(activeDrama, refreshTrigger) {
                     if (activeDrama == null) {
                         homeInitError = null
@@ -205,26 +193,40 @@ class MainActivity : ComponentActivity() {
                                 activeEpisodeIndex = 0
                                 activePositionMs = 0L
                             } else {
-                                homeInitError = "暂无推荐剧集，请前往搜索页或设置页"
+                                homeInitError = "暂无推荐短剧，请前往剧库或设置"
                             }
                         }.onFailure { err ->
-                            homeInitError = err.message ?: "无法连接服务器，请检查设置"
+                            homeInitError = err.message ?: "无法连接服务器，请检查网络与服务器设置"
+                            bugReporter.reportErrorAsync("home_init", homeInitError ?: "home init failed", err)
                         }
                     }
                 }
 
+                val navBg = if (currentTab == MainTab.HOME) Color(0xFF0A0A0D) else Color(0xFF121216)
+
                 Scaffold(
                     containerColor = Color.Black,
                     bottomBar = {
-                        Column(modifier = Modifier.background(Color(0xFF121216)).navigationBarsPadding()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(navBg)
+                                .navigationBarsPadding()
+                        ) {
                             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF22222A))
-                            NavigationBar(
-                                containerColor = Color(0xFF121216),
-                                contentColor = Color.White,
-                                modifier = Modifier.height(54.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                NavigationBarItem(
+                                HongguoBottomTab(
+                                    label = "剧场",
                                     selected = currentTab == MainTab.HOME,
+                                    selectedIcon = Icons.Filled.PlayCircle,
+                                    unselectedIcon = Icons.Outlined.PlayCircle,
+                                    accentColor = Color(0xFFFF3B5C),
                                     onClick = {
                                         activeDrama?.let { d ->
                                             config.getDramaProgress(d.id)?.let { saved ->
@@ -234,53 +236,25 @@ class MainActivity : ComponentActivity() {
                                         }
                                         currentTab = MainTab.HOME
                                     },
-                                    icon = {
-                                        Icon(
-                                            Icons.Default.Home,
-                                            contentDescription = "首页",
-                                            modifier = Modifier.size(25.dp)
-                                        )
-                                    },
-                                    alwaysShowLabel = false,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color.White,
-                                        unselectedIconColor = Color(0xFF777782),
-                                        indicatorColor = Color(0xFF242836)
-                                    )
+                                    modifier = Modifier.weight(1f)
                                 )
-                                NavigationBarItem(
-                                    selected = currentTab == MainTab.SEARCH,
-                                    onClick = { currentTab = MainTab.SEARCH },
-                                    icon = {
-                                        Icon(
-                                            Icons.Default.Search,
-                                            contentDescription = "搜索",
-                                            modifier = Modifier.size(25.dp)
-                                        )
-                                    },
-                                    alwaysShowLabel = false,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color.White,
-                                        unselectedIconColor = Color(0xFF777782),
-                                        indicatorColor = Color(0xFF242836)
-                                    )
+                                HongguoBottomTab(
+                                    label = "剧库",
+                                    selected = currentTab == MainTab.DISCOVER,
+                                    selectedIcon = Icons.Filled.Explore,
+                                    unselectedIcon = Icons.Outlined.Explore,
+                                    accentColor = Color(0xFFFF3B5C),
+                                    onClick = { currentTab = MainTab.DISCOVER },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                NavigationBarItem(
-                                    selected = currentTab == MainTab.SETTINGS,
-                                    onClick = { currentTab = MainTab.SETTINGS },
-                                    icon = {
-                                        Icon(
-                                            Icons.Default.Settings,
-                                            contentDescription = "设置",
-                                            modifier = Modifier.size(25.dp)
-                                        )
-                                    },
-                                    alwaysShowLabel = false,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color.White,
-                                        unselectedIconColor = Color(0xFF777782),
-                                        indicatorColor = Color(0xFF242836)
-                                    )
+                                HongguoBottomTab(
+                                    label = "我的",
+                                    selected = currentTab == MainTab.MINE,
+                                    selectedIcon = Icons.Filled.Person,
+                                    unselectedIcon = Icons.Outlined.Person,
+                                    accentColor = Color(0xFF0A59F7),
+                                    onClick = { currentTab = MainTab.MINE },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -309,6 +283,7 @@ class MainActivity : ComponentActivity() {
                                         config = config,
                                         api = api,
                                         offlineCache = offlineCache,
+                                        bugReporter = bugReporter,
                                         onSourceChanged = {
                                             activeDrama = null
                                             activeEpisodeIndex = 0
@@ -324,23 +299,35 @@ class MainActivity : ComponentActivity() {
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Text(homeInitError!!, color = Color.White)
-                                        Button(onClick = { currentTab = MainTab.SETTINGS }) {
-                                            Text("前往设置服务器")
+                                        Text(homeInitError!!, color = Color.White, fontSize = 14.sp)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(
+                                                onClick = { refreshTrigger++ },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3B5C))
+                                            ) {
+                                                Text("重试")
+                                            }
+                                            Button(
+                                                onClick = { currentTab = MainTab.MINE },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A59F7))
+                                            ) {
+                                                Text("前往设置")
+                                            }
                                         }
                                     }
                                 } else {
                                     CircularProgressIndicator(
-                                        color = Color.White,
+                                        color = Color(0xFFFF3B5C),
                                         modifier = Modifier.align(Alignment.Center)
                                     )
                                 }
                             }
 
-                            MainTab.SEARCH -> {
+                            MainTab.DISCOVER -> {
                                 SearchScreen(
                                     config = config,
                                     api = api,
+                                    bugReporter = bugReporter,
                                     refreshTrigger = refreshTrigger,
                                     onOpenDrama = { drama ->
                                         val saved = config.getDramaProgress(drama.id)
@@ -349,16 +336,17 @@ class MainActivity : ComponentActivity() {
                                         activePositionMs = saved?.positionMs ?: 0L
                                         currentTab = MainTab.HOME
                                     },
-                                    onGoSettings = { currentTab = MainTab.SETTINGS },
+                                    onGoSettings = { currentTab = MainTab.MINE },
                                     onSourceChanged = { refreshTrigger++ }
                                 )
                             }
 
-                            MainTab.SETTINGS -> {
+                            MainTab.MINE -> {
                                 SettingsScreen(
                                     config = config,
                                     api = api,
-                                    wgManager = wgManager,
+                                    networkRouter = networkRouter,
+                                    bugReporter = bugReporter,
                                     offlineCache = offlineCache,
                                     onOpenDrama = { drama ->
                                         val saved = config.getDramaProgress(drama.id)
@@ -383,5 +371,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun HongguoBottomTab(
+    label: String,
+    selected: Boolean,
+    selectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    unselectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            imageVector = if (selected) selectedIcon else unselectedIcon,
+            contentDescription = label,
+            tint = if (selected) accentColor else Color(0xFF8A8A96),
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) Color.White else Color(0xFF8A8A96)
+        )
     }
 }

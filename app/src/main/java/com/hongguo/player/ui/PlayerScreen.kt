@@ -110,6 +110,7 @@ import com.hongguo.player.data.PlayInfo
 import com.hongguo.player.data.QualityOption
 import com.hongguo.player.data.SourceItem
 import com.hongguo.player.data.WatchHistoryItem
+import com.hongguo.player.network.BugReporter
 import com.hongguo.player.network.HongguoApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -128,6 +129,7 @@ fun PlayerScreen(
     config: AppConfig,
     api: HongguoApi,
     offlineCache: OfflineCacheManager,
+    bugReporter: BugReporter? = null,
     onSourceChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -325,6 +327,11 @@ fun PlayerScreen(
             } else {
                 detailError = lastErr?.message ?: "加载剧集失败"
                 detailLoading = false
+                bugReporter?.reportErrorAsync(
+                    category = "detail_load",
+                    message = "加载剧集失败 (${drama.title} / ${drama.id}): ${detailError}",
+                    throwable = lastErr,
+                )
             }
         }
     }
@@ -370,6 +377,11 @@ fun PlayerScreen(
             override fun onPlayerError(error: PlaybackException) {
                 playErrorMsg = "播放出错：${error.errorCodeName}"
                 isBuffering = false
+                bugReporter?.reportErrorAsync(
+                    category = "playback",
+                    message = "播放失败 (${drama.title}): ${error.errorCodeName} - ${error.message ?: ""}",
+                    throwable = error,
+                )
             }
         }
         exoPlayer.addListener(listener)
@@ -686,30 +698,55 @@ fun PlayerScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "@${drama.title}",
+                                        text = drama.title,
                                         color = Color.White,
                                         fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "${ep.name} · 共 ${episodes.size} 集（长按中间菜单）",
-                                        color = Color(0xDDFFFFFF),
-                                        fontSize = 13.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (isCurrent && activeCodecLabel.isNotEmpty()) {
-                                        Surface(
-                                            color = Color(0x66000000),
-                                            shape = RoundedCornerShape(4.dp)
+                                    val synopsis = detail?.desc?.takeIf { it.isNotBlank() } ?: drama.desc
+                                    if (synopsis.isNotBlank()) {
+                                        Text(
+                                            text = synopsis,
+                                            color = Color(0xCCFFFFFF),
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    // Hongguo-style bottom quick episode pill bar
+                                    Surface(
+                                        color = Color(0x661C1C22),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.clickable { showEpisodeSheet = true }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = activeCodecLabel,
-                                                color = Color(0xFF8CE99A),
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                text = "选集 · ${ep.name} / 共 ${episodes.size} 集",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isCurrent && activeCodecLabel.isNotEmpty()) {
+                                                Text(
+                                                    text = activeCodecLabel,
+                                                    color = Color(0xFF8CE99A),
+                                                    fontSize = 10.sp
+                                                )
+                                            }
+                                            Text(
+                                                text = "›",
+                                                color = Color(0xCCFFFFFF),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }

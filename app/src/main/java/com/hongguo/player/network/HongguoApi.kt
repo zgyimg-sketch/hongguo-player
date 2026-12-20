@@ -48,9 +48,6 @@ class HongguoApi(private val config: AppConfig) {
         token: String = config.token,
         useUserAuth: Boolean = true,
     ): JSONObject {
-        if (baseUrl.isBlank()) {
-            throw IllegalStateException("请先前往设置配置服务器地址")
-        }
         val url = "$baseUrl$path"
         val reqBuilder = Request.Builder().url(url)
         if (token.isNotEmpty()) {
@@ -395,6 +392,30 @@ class HongguoApi(private val config: AppConfig) {
                 }
             }
             "已同步（历史 ${config.getWatchHistory().size} 条 · 收藏 ${config.getFavorites().size} 部）"
+        }
+    }
+
+    suspend fun reportBug(
+        category: String,
+        message: String,
+        stackTrace: String = "",
+        appVersion: String = "5.0.0",
+        deviceModel: String = "",
+        androidVersion: String = "",
+        extra: String = "",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().apply {
+                put("category", category)
+                put("message", message)
+                put("stackTrace", stackTrace)
+                put("appVersion", appVersion)
+                put("deviceModel", deviceModel)
+                put("androidVersion", androidVersion)
+                put("extra", extra)
+            }
+            val resp = requestJson("POST", "/api/bugs", body, useUserAuth = false)
+            resp.optString("id", "ok")
         }
     }
 
